@@ -20,6 +20,7 @@ echo; echo "▸ prismwar gate self-proof (sabotage)"; node scripts/sabotage-pris
 echo; echo "▸ connect-src egress pin";    node scripts/verify-llm-egress.mjs
 echo; echo "▸ planet-express keyboard a11y"; node scripts/verify-pel-a11y.mjs
 echo; echo "▸ mosslight persistence (its own save path, not the shim's token)"; node scripts/verify-mosslight-save.mjs
+echo; echo "▸ codex-omnia persistence (its own save path, namespaced by the emit)"; node scripts/verify-codex-omnia-save.mjs
 echo; echo "▸ linked (external-origin cards)"; node scripts/verify-linked.mjs
 echo; echo "▸ visit counter (every entry fires one beacon under the production CSP; script-src stays self)"; node scripts/verify-stats.mjs
 echo; echo "▸ seo headings (h1 per entry)"; node scripts/verify-seo-headings.mjs

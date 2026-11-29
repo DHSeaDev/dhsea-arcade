@@ -167,6 +167,30 @@ export const ENTRIES = [
      * of it (build.mjs copies the whole directory to the CDN). */
     drop: [],
   },
+  {
+    id: 'codex-omnia', site: 'https://dhseadev.online/projects/', name: 'Codex Omnia',
+    tagline: 'Ink runes, craft spells, survive the closing walls.',
+    seoTitle: 'Codex Omnia \u2014 a free spell-crafting puzzle, idle and battle game',
+    seoDesc: 'Solve rune puzzles, craft spells that earn while you are away, then dodge hexagonal walls that close in, change shape and lunge. Saves in your browser; no account, no network.',
+    genre: 'Puzzle',
+    dir: 'codex-omnia', entry: 'index.html',
+    /* Authored for the web. `site` is the projects index, NOT a showcase page: no
+     * dhseadev.online/projects/codex-omnia/ page exists yet (404 on 2026-11-28), and the
+     * bar's About link plus the JSON-LD sameAs must not point at a 404. Repoint when it does.
+     *
+     * The DEFAULT shim, deliberately. It calls no chrome.* API (its own save is plain
+     * localStorage), but verify.mjs holds every entry to the shim's namespaced contract
+     * and the shim is what seats the arcade bar's storage. Its own save key is
+     * namespaced by the EMIT, not by hand: codex-omnia:codex_omnia_v1.
+     *
+     * ONE source, two emit targets. The source of truth is the Codex Omnia project's
+     * single-file build (the itch.io file). This folder is GENERATED from it by that
+     * project's tools/build-arcade.js, which inverts exactly four things: the meta CSP
+     * (itch 'unsafe-inline' -> arcade 'self'), the one inline <script> (-> js/codex-omnia.js),
+     * and the two localStorage keys (namespaced). Do not hand-edit these files; re-emit.
+     * The folder holds ONLY served files, so there is nothing to drop. */
+    drop: [],
+  },
 ];
 
 /* Derived views. Every downstream consumer reads one of these, never ENTRIES
