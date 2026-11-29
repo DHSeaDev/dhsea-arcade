@@ -912,7 +912,7 @@ function kiteVec(st) {
 // The arena is the inside of a polygon made of up to 60 half-planes on a 6-degree grid. A morph changes which planes are live (6, 5, 4 or 3 sides),
 // a lunge drives one wall inward and back, the centre drifts, and the whole thing turns. Lunge targets read the hero's position, so the walls are a pure function of the seed, the clock and the hero's moves: same fight, same walls.
 // Touching a wall ends the run (a Ward, if you chose one, forgives the first touch). Kills push the walls back; time and depth pull them in.
-const RING = { R0: 175, minR: 22, hr: 9, settle: 6, close: 1.0, closeG: 0.03, push: 0.75, pushBoss: 8, shrinkG: 0.02, shrinkMin: 0.34, slowBelow: 50, aim0: 0.4, aimG: 0.03, aimMax: 0.9, twinFrom: 8, twinG: 0.05, twinMax: 0.55, shove: 30, shoveMax: 80, warnMin: 0.9, warnG: 0.015, tMin: 1.6, tG: 0.02, morphEvery: 16, morphMin: 9, morphG: 0.15, warn: 1.4, tween: 1.1, lungeEvery: 6, lungeMin: 3.2, lungeG: 0.1, lungeT: 2.4, lungeWarn: 1.2, lungeFrac: 0.5, lungeFracG: 0.03, lungeMax: 1.05, drift: 10, driftG: 0.8, driftMax: 38, ward: 45, grace: 1.5, lungeRoom: 23, bossR: 60 };
+const RING = { R0: 175, minR: 22, hr: 9, settle: 6, close: 1.0, closeG: 0.03, push: 0.75, pushBoss: 8, shrinkG: 0.02, shrinkMin: 0.34, slowBelow: 50, aim0: 0.4, aimG: 0.03, aimMax: 0.9, twinFrom: 8, twinG: 0.05, twinMax: 0.55, shove: 30, shoveMax: 80, warnMin: 0.9, warnG: 0.015, tMin: 1.6, tG: 0.02, morphEvery: 16, morphMin: 9, morphG: 0.15, warn: 1.4, tween: 1.1, lungeEvery: 6, lungeMin: 3.2, lungeG: 0.1, lungeT: 2.4, lungeWarn: 1.2, lungeFrac: 0.5, lungeFracG: 0.03, lungeMax: 1.05, drift: 10, driftG: 0.8, driftMax: 38, ward: 45, grace: 1.5, lungeRoom: 23, bossR: 60, calmClose: 0.6, calmDrift: 0.5, calmTurn: 0.5 };
 const NP = 60, BIG = 900, STEP_A = Math.PI * 2 / NP, SIDES = [6, 5, 4, 3];
 /** The widest the ring may be at this wave: the arena shrinks as you go deeper. @param {Bt} st */
 const ringMax = (st) => RING.R0 * Math.max(RING.shrinkMin, 1 - RING.shrinkG * (st.wave - 1));
@@ -921,7 +921,7 @@ function sidesW(n, off) { const w = new Float64Array(NP), g = NP / n; for (let j
 /** @param {number} seed @param {any} opts */
 function ringInit(seed, opts) {
   const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0), w = sidesW(6, 0);
-  return { rng, R: RING.R0, cx: W / 2, cy: H / 2, rot: 0, rotV: 0.1, n: 6, wf: w.slice(), wt: w.slice(), tw: 1, nextMorph: RING.morphEvery, ghost: /** @type {any} */ (null), lunge: /** @type {any} */ (null), nextLunge: 5, grace: 0, ward: opts && opts.ward ? 1 : 0, ph1: rng() * 6.283, ph2: rng() * 6.283,
+  return { rng, R: RING.R0, cx: W / 2, cy: H / 2, rot: 0, rotV: 0.1, n: 6, wf: w.slice(), wt: w.slice(), tw: 1, nextMorph: RING.morphEvery, ghost: /** @type {any} */ (null), lunge: /** @type {any} */ (null), nextLunge: 5, grace: 0, ward: opts && opts.ward ? 1 : 0, calm: opts && opts.calm ? 1 : 0, ph1: rng() * 6.283, ph2: rng() * 6.283,
     d: new Float64Array(NP), nx: new Float64Array(NP), ny: new Float64Array(NP), act: /** @type {number[]} */ ([]), mk: 0 };
 }
 /** Pick the next lunge. It aims at the wall the hero is nearest (more often as the waves rise), and from wave 8 it can pincer: a second wall opposite lunges with it. Both always leave a pocket to stand in. @param {Bt} st @param {number} t */
@@ -943,7 +943,7 @@ function pocket(st, a, La, b, Lb) { const r = st.ring; let best = -1e9; for (let
 function ringUpdate(st, dt) {
   const r = st.ring, w = st.wave, t = st.t;
   const slow = r.R < RING.slowBelow ? Math.max(0.25, (r.R - RING.minR) / (RING.slowBelow - RING.minR)) : 1;   // the last few pixels close slowly: never a wall that cannot be read
-  r.R = Math.max(RING.minR, Math.min(1e9, r.R - (RING.close + RING.closeG * w) * slow * dt));
+  r.R = Math.max(RING.minR, Math.min(1e9, r.R - (RING.close + RING.closeG * w) * slow * (r.calm ? RING.calmClose : 1) * dt));
   { const cap = ringMax(st); if (r.R > cap) r.R = Math.max(cap, r.R - RING.settle * dt); }   // a new wave lowers the ceiling gradually, never in one tick
   if (r.grace > 0) r.grace -= dt;
   if (!r.ghost && t >= r.nextMorph - RING.warn) {
@@ -957,12 +957,12 @@ function ringUpdate(st, dt) {
   }
   if (r.tw < 1) { r.tw = Math.min(1, r.tw + dt / RING.tween); if (r.tw >= 1) r.wf = r.wt; }
   const s = r.tw * r.tw * (3 - 2 * r.tw); let off = 0;
-  if (!r.lunge && t >= r.nextLunge) { r.lunge = newLunge(st, t); emit(st, 'lungeWarn', { k: r.lunge.k, k2: r.lunge.k2, secs: r.lunge.t0 - t }); }
+  if (!r.calm && !r.lunge && t >= r.nextLunge) { r.lunge = newLunge(st, t); emit(st, 'lungeWarn', { k: r.lunge.k, k2: r.lunge.k2, secs: r.lunge.t0 - t }); }
   const lu = r.lunge; let env = 0;
   if (lu) { lu.L = Math.max(0, Math.min(lu.L, r.R - RING.lungeRoom)); if (lu.k2 >= 0) lu.L2 = Math.max(0, Math.min(lu.L2, r.R - RING.lungeRoom));   // a lunge never leaves less room than a hero can stand in
     if (t >= lu.t0) { const tau = (t - lu.t0) / lu.T; if (tau >= 1) { r.lunge = null; r.nextLunge = t + Math.max(RING.lungeMin, RING.lungeEvery - RING.lungeG * w); } else env = Math.sin(Math.PI * tau); } }
   // the centre never wanders further than a small ring can follow
-  const ax = Math.min(RING.driftMax, RING.drift + RING.driftG * w, r.R * 0.4); r.cx = W / 2 + ax * Math.sin(0.23 * t + r.ph1); r.cy = H / 2 + ax * 0.6 * Math.sin(0.31 * t + r.ph2); r.rot += r.rotV * dt;
+  const ax = Math.min(RING.driftMax, RING.drift + RING.driftG * w, r.R * 0.4) * (r.calm ? RING.calmDrift : 1); r.cx = W / 2 + ax * Math.sin(0.23 * t + r.ph1); r.cy = H / 2 + ax * 0.6 * Math.sin(0.31 * t + r.ph2); r.rot += r.rotV * (r.calm ? RING.calmTurn : 1) * dt;
   r.act.length = 0;
   for (let k = 0; k < NP; k++) { const a = r.rot + k * STEP_A, wk = r.wf[k] + (r.wt[k] - r.wf[k]) * s; r.nx[k] = Math.cos(a); r.ny[k] = Math.sin(a); r.d[k] = BIG + (r.R - BIG) * wk - (r.lunge ? (r.lunge.k === k ? r.lunge.L * env : r.lunge.k2 === k ? r.lunge.L2 * env : 0) : 0); if (r.d[k] < 600) r.act.push(k); }
 }
@@ -1082,6 +1082,76 @@ module.exports = { blank, clean, waveXp, heroLines, TUNE, W, H, TICK, SPELLS, PA
 
 };
 /*<<< battle.js*/
+/*>>> replay.js*/
+__defs["replay"] = function (/** @type {any} */ module, /** @type {any} */ exports, /** @type {any} */ require) {
+'use strict';
+// Replay: a fight is a pure function of its seed, the hero, the options and what the player did, so recording those is enough to play it again tick for tick.
+// What is recorded: per fixed tick the four inputs the step reads (move vector, kite, auto), and the three things a player does between ticks (pick an upgrade, Surgeburst, a Rite surge).
+// Memory only, never saved: nothing here touches the save or any storage key. No DOM, no clock, no Math.random.
+const BT = /** @type {any} */ (require)('./battle');
+/** Ticks kept: 60,000 is 33 minutes of fight. Past it the record is cut and a replay is not offered (the fight itself goes on). */
+const CAP = 60000;
+/** @param {any} v */ const clone = (v) => JSON.parse(JSON.stringify(v === undefined ? null : v));
+/** Begin a record for a fight just created. @param {number} seed @param {any} hero @param {any} opts */
+function start(seed, hero, opts) { return { v: 1, seed: seed >>> 0, hero: clone(hero), opts: clone(opts || {}), n: 0, runs: /** @type {any[]} */ ([]), ev: /** @type {any[]} */ ([]), cut: false }; }
+/** Call immediately before every BT.step on a live fight: stores what the step is about to read. @param {any} rec @param {any} st */
+function tick(rec, st) {
+  if (!rec || rec.cut || st.over) return;
+  if (rec.n >= CAP) { rec.cut = true; return; }
+  const mx = st.mx, my = st.my, k = st.kite ? 1 : 0, a = st.auto ? 1 : 0, last = rec.runs[rec.runs.length - 1];
+  if (last && last[0] === mx && last[1] === my && last[2] === k && last[3] === a) last[4]++; else rec.runs.push([mx, my, k, a, 1]);
+  rec.n++;
+}
+/** @param {any} rec @param {any[]} e */
+function note(rec, e) { if (rec && !rec.cut) rec.ev.push(e); }
+/** The player took upgrade i (call only when BT.choose returned true). @param {any} rec @param {number} i */
+function pick(rec, i) { note(rec, [rec.n, 'p', i]); }
+/** Surgeburst fired (call only when BT.burst returned true). @param {any} rec @param {number} [x] @param {number} [y] */
+function burst(rec, x, y) { note(rec, [rec.n, 'b', x === undefined ? null : x, y === undefined ? null : y]); }
+/** A Rite surge landed. @param {any} rec @param {string} pid @param {number} secs */
+function surge(rec, pid, secs) { note(rec, [rec.n, 's', pid, secs]); }
+/** A player that steps a replayed fight one tick at a time. `st` is the live state; `n` ticks done; `done` when the record is used up. @param {any} rec */
+function player(rec) {
+  if (!rec || rec.cut || !rec.runs.length) return null;
+  const st = BT.create(rec.seed, clone(rec.hero), clone(rec.opts)), ins = /** @type {any[]} */ ([]);
+  for (const r of rec.runs) for (let i = 0; i < r[4]; i++) ins.push(r);
+  let ei = 0;
+  const p = {
+    st, n: 0, total: ins.length, get done() { return p.n >= ins.length || st.over; },
+    /** One tick: the between-tick actions due now, then the step. Returns false when there is nothing left to play. */
+    step() {
+      if (p.n >= ins.length) return false;
+      while (ei < rec.ev.length && rec.ev[ei][0] <= p.n) { const e = rec.ev[ei++]; if (e[1] === 'p') BT.choose(st, e[2]); else if (e[1] === 'b') BT.burst(st, e[2] === null ? undefined : e[2], e[3] === null ? undefined : e[3]); else if (e[1] === 's') { BT.surge(st, e[2], e[3]); st.riteWave = st.wave; } }
+      const r = ins[p.n]; st.mx = r[0]; st.my = r[1]; st.kite = !!r[2]; st.auto = !!r[3];
+      BT.step(st, BT.TICK); p.n++; return true;
+    },
+  };
+  return p;
+}
+/** Play a record to its end (or to tick `to`) with no drawing. Returns the final state, or null when the record was cut. @param {any} rec @param {number} [to] */
+function run(rec, to) { const p = player(rec); if (!p) return null; const lim = to === undefined ? p.total : Math.min(to, p.total); while (p.n < lim && !p.st.over && p.step()); return p.st; }
+/** A short fingerprint of a fight's whole state, for comparing a live run with its replay. Not a security hash. @param {any} st */
+function fingerprint(st) {
+  const s = JSON.stringify(st, (k, v) => (typeof v === 'function' || k === 'events' || k === 'banked' ? undefined : v));
+  let a = 0x811c9dc5, b = 0x01000193 ^ s.length;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619) >>> 0; b = Math.imul(b + c + (i & 255), 2246822519) >>> 0; b ^= b >>> 13; }
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}
+const COMPASS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+/** Which wall ended a run that a wall ended, and what it was doing. Null when a wall did not. `side` is the wall's index; `dir` is where it stands; `act` is lunging, shifting or closing. @param {any} st */
+function killer(st) {
+  if (!st || !st.wallHit || !st.ring) return null;
+  const r = st.ring; let m = 1e9, k = -1;
+  for (const j of r.act) { const c = r.d[j] - ((st.px - r.cx) * r.nx[j] + (st.py - r.cy) * r.ny[j]); if (c < m) { m = c; k = j; } }
+  if (k < 0) return null;
+  const ang = Math.atan2(r.ny[k], r.nx[k]), dir = COMPASS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8], lu = r.lunge;
+  const act = lu && st.t >= lu.t0 && (lu.k === k || lu.k2 === k) ? 'lunging' : r.tw < 1 ? 'shifting' : 'closing';
+  return { side: k, dir, act, pincer: !!(lu && lu.k2 >= 0 && act === 'lunging') };
+}
+module.exports = { CAP, start, tick, pick, burst, surge, player, run, fingerprint, killer };
+
+};
+/*<<< replay.js*/
 /*>>> flame.js*/
 __defs["flame"] = function (/** @type {any} */ module, /** @type {any} */ exports, /** @type {any} */ require) {
 'use strict';
@@ -1574,7 +1644,7 @@ __defs["engine"] = function (/** @type {any} */ module, /** @type {any} */ expor
 const C = require('./core'), S = require('./sim'), PZ = require('./puzzles'), TR = /** @type {any} */ (require)('./trials'), PF = /** @type {any} */ (require)('./profile'), HS = /** @type {any} */ (require)('./history'), RF = /** @type {any} */ (require)('./rift'), BT = /** @type {any} */ (require)('./battle');
 const { P, FACULTIES: F, harmony, power, runeCost, gildedNeed } = C;
 
-const VERSION = '1.5.3';
+const VERSION = '1.6.0';
 const ATT = ['wit', 'might', 'focus', 'lore'];   // Attunement stats
 const KEY = 'codex-omnia:codex_omnia_v1';
 const PITY_N = 10;                       // guaranteed gilded after this many eligible solves without one
@@ -1680,7 +1750,7 @@ function defaults(seedBase) {
     m: {
       seedBase: (seedBase >>> 0) || 1, pity: 0, lastSolveAt: 0, lastSeen: 0, lastGift: null, created: 0, streak: { n: 0, best: 0, last: null, grace: -1 }, today: null, threes: 0,
       stamps: Object.fromEntries(F.map((f) => [f, []])), cx: { lvl: 1, xp: 0, total: 0, seenLv: 0 }, quests: { seq: 0, done: 0, list: [] }, rift: { best: 0, runs: 0, floors: 0 }, titles: [], title: '', battle: BT.blank(), wv: wvBlank(), tips: {}, ach: {}, log: [], stats: HS.blank(), hats: [], gifts: 0, ascensions: 0, peakR: 0,
-      set: { sound: true, volume: 0.6, music: true, musicVol: 0.5, reduce: null, colour: false, zen: false, dyslexia: false, keys: true, autoLevel: true, autoCompose: true, autoNext: false, patterns: false, haptics: false, iriVoice: true, transcribe: true, riftRelax: false, battleAuto: false, battleKite: false, battleWard: false, numfmt: 'short' },
+      set: { sound: true, volume: 0.6, music: true, musicVol: 0.5, reduce: null, colour: false, zen: false, dyslexia: false, keys: true, autoLevel: true, autoCompose: true, autoNext: false, patterns: false, haptics: false, iriVoice: true, transcribe: true, riftRelax: false, battleAuto: false, battleKite: false, battleWard: false, calm: false, numfmt: 'short', bind: { up: 'w', down: 's', left: 'a', right: 'd', burst: 'b', pause: 'p', rite: 'r' } },
     },
   };
 }
@@ -1708,6 +1778,7 @@ function fromJSON(txt) {
   { const rc = /** @type {any} */ (s).ringCaps; s.ringCaps = Array.isArray(rc) && rc.length >= 1 && rc.length <= 12 && rc.every((/** @type {any} */ x) => Number.isInteger(x) && x >= 0 && x <= 12) ? rc : def.ringCaps.slice();
     s.spells = (Array.isArray(s.spells) ? s.spells : []).filter((/** @type {any} */ sp) => sp && typeof sp === 'object' && Number.isInteger(sp.ring) && sp.ring >= 0 && sp.ring < s.ringCaps.length && typeof sp.trig === 'string' && typeof sp.eff === 'string' && Array.isArray(sp.mods) && sp.mods.every((/** @type {any} */ x) => typeof x === 'string') && Array.isArray(sp.faculties) && sp.faculties.every((/** @type {any} */ x) => F.includes(x))).slice(0, 60);
     s.scribes = (Array.isArray(s.scribes) ? s.scribes : []).filter((/** @type {any} */ b) => b && typeof b === 'object' && F.includes(b.f) && Number.isInteger(b.tier) && b.tier >= 1 && b.tier <= 4).slice(0, 12); }
+  s.studied = Number.isFinite(+s.studied) ? Math.max(0, Math.floor(+s.studied)) : 0;
   g.s = s;
   const m = Object.assign({}, g.m, d.m);
   m.set = Object.assign({}, g.m.set, d.m.set || {});
@@ -1720,7 +1791,7 @@ function fromJSON(txt) {
   if (!m.today || !Array.isArray(m.today.goals)) m.today = null;
   m.threes = +m.threes || 0;
   const dm = defaults(1).m, ds = dm.set, set = /** @type {any} */ ({}), src = /** @type {any} */ (m.set);
-  for (const k of Object.keys(ds)) { const dv = /** @type {any} */ (ds)[k], v = src[k]; set[k] = typeof dv === 'boolean' ? (typeof v === 'boolean' ? v : dv) : (k === 'volume' || k === 'musicVol') ? (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(1, Math.max(0, +v)) : dv) : k === 'numfmt' ? (v === 'full' ? 'full' : 'short') : (typeof v === 'boolean' ? v : null); }
+  for (const k of Object.keys(ds)) { const dv = /** @type {any} */ (ds)[k], v = src[k]; set[k] = k === 'bind' ? bindClean(v) : typeof dv === 'boolean' ? (typeof v === 'boolean' ? v : dv) : (k === 'volume' || k === 'musicVol') ? (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(1, Math.max(0, +v)) : dv) : k === 'numfmt' ? (v === 'full' ? 'full' : 'short') : (typeof v === 'boolean' ? v : null); }
   m.set = set;
   m.hats = Array.isArray(m.hats) ? m.hats.filter((/** @type {any} */ h) => HATS.includes(h)) : [];
   for (const k of ['seedBase', 'pity', 'lastSolveAt', 'lastSeen', 'created', 'gifts', 'ascensions', 'threes', 'peakR']) if (typeof m[k] !== 'number' || !Number.isFinite(m[k])) m[k] = /** @type {any} */ (dm)[k];
@@ -1935,6 +2006,13 @@ const studyPrice = (s) => P.studyBase * Math.pow(P.studyGrowth, s.studied) * 10 
 function studyCost(s, n) { let c = 0; const d = 1 - S.attuneBonus(s, P, 'lore'); for (let k = 0; k < n; k++) c += P.studyBase * Math.pow(P.studyGrowth, s.studied + 10 * k) * 10 * d; return c; }
 /** How many packs of ten bring this rune's shards up to the cost of its next level (0 when it already has enough or cannot level). @param {any} s @param {string} f */
 function studyFill(s, f) { const L = s.level[f]; if (L < 1 || L >= P.maxLevel) return 0; return Math.max(0, Math.ceil((runeCost(L, P) - s.shards[f]) / 10)); }
+/** The most packs of ten the Insight in hand can buy in a row, counting the price rise with every pack. Walks the same prices studyBuyN pays, so it never promises a pack that buying would refuse. 0 when the rune cannot be studied. @param {any} s @param {string} f */
+function studyMax(s, f) {
+  if (s.level[f] < 1 || s.level[f] >= P.maxLevel) return 0;
+  const d = 1 - S.attuneBonus(s, P, 'lore'); let ins = s.insight, n = 0;
+  while (n < 100000) { const price = P.studyBase * Math.pow(P.studyGrowth, s.studied + 10 * n) * 10 * d; if (!(ins >= price)) break; ins -= price; n++; }
+  return n;
+}
 /** Buy up to n packs for one rune; returns how many were bought. @param {any} g @param {string} f @param {number} n */
 function studyBuyN(g, f, n) {
   const s = g.s; if (s.level[f] < 1 || s.level[f] >= P.maxLevel) return 0;
@@ -2265,9 +2343,42 @@ function titleView(g) {
 /** Wear an earned title, or '' to wear none. @param {any} g @param {string} id */
 function titleWear(g, id) { if (id !== '' && !(TITLE_IDS.includes(id) && g.m.titles.includes(id))) return false; g.m.title = id; return true; }
 // ---------- Iri's Battle: a played fight. Pays Level XP once for each wave cleared for the first time, never for repeats ----------
-/** Begin a run: a fresh fight seeded from the save and the run count, with the hero your six faculties make. @param {any} g */
-function battleNew(g) {
-  const seed = (g.m.seedBase ^ Math.imul(g.m.battle.runs + 1, 2654435761)) >>> 0, st = BT.create(seed, BT.heroOf(g.s), { loadout: g.m.set.transcribe ? loadoutOf(g).passives : null, ward: !!g.m.set.battleWard });
+// ---------- fight keys: one key per action, the arrows always move too ----------
+/** The default fight keys. @type {Record<string, string>} */
+const BIND_DEF = { up: 'w', down: 's', left: 'a', right: 'd', burst: 'b', pause: 'p', rite: 'r' };
+const BIND_LABEL = { up: 'Move up', down: 'Move down', left: 'Move left', right: 'Move right', burst: 'Surgeburst', pause: 'Pause', rite: 'Cast a Rite' };
+/** Keys the game already uses somewhere, so a fight key may not take them. */
+const BIND_TAKEN = ['1', '2', '3', '?', 'j', 'h', 'n', ' ', 'enter', 'escape', 'tab'];
+/** Whether one key is allowed for an action. Returns '' when it is, else the reason. @param {Record<string, string>} b @param {string} a @param {any} key */
+function bindWhy(b, a, key) {
+  const k = typeof key === 'string' ? key.toLowerCase() : ''; if (k.length !== 1 || k === ' ') return 'Use a single letter, number or symbol key.';
+  if (BIND_TAKEN.includes(k)) return k.toUpperCase() + ' is already used elsewhere in the game.';
+  for (const o of Object.keys(BIND_DEF)) if (o !== a && b[o] === k) return k.toUpperCase() + ' is already ' + BIND_LABEL[o] + '.';
+  return '';
+}
+/** A saved key map made safe: any bad, repeated or reserved entry sends the whole map back to the defaults. @param {any} v */
+function bindClean(v) {
+  if (!v || typeof v !== 'object') return Object.assign({}, BIND_DEF);
+  const out = /** @type {Record<string, string>} */ ({});
+  for (const a of Object.keys(BIND_DEF)) out[a] = typeof v[a] === 'string' ? v[a].toLowerCase() : '';
+  for (const a of Object.keys(BIND_DEF)) if (bindWhy(out, a, out[a])) return Object.assign({}, BIND_DEF);
+  return out;
+}
+/** Give an action a new key. Returns {ok, msg}. @param {any} g @param {string} a @param {any} key */
+function bindSet(g, a, key) {
+  if (!Object.prototype.hasOwnProperty.call(BIND_DEF, a)) return { ok: false, msg: 'Unknown action.' };
+  const why = bindWhy(bindClean(g.m.set.bind), a, key); if (why) return { ok: false, msg: why };
+  g.m.set.bind = Object.assign(bindClean(g.m.set.bind), { [a]: String(key).toLowerCase() }); return { ok: true, msg: BIND_LABEL[a] + ' is now ' + String(key).toUpperCase() + '.' };
+}
+/** @param {any} g */
+function bindReset(g) { g.m.set.bind = Object.assign({}, BIND_DEF); }
+/** What a fresh fight is built from: the seed, the hero and the options. Kept apart so a replay can be built from the same three. @param {any} g */
+function battleSetup(g) {
+  return { seed: (g.m.seedBase ^ Math.imul(g.m.battle.runs + 1, 2654435761)) >>> 0, hero: BT.heroOf(g.s), opts: { loadout: g.m.set.transcribe ? loadoutOf(g).passives : null, ward: !!g.m.set.battleWard, calm: !!g.m.set.calm } };
+}
+/** Begin a run: a fresh fight seeded from the save and the run count, with the hero your six faculties make. @param {any} g @param {any} [setup] */
+function battleNew(g, setup) {
+  const u = setup || battleSetup(g), st = BT.create(u.seed, u.hero, u.opts);
   st.auto = !!g.m.set.battleAuto; st.kite = !!g.m.set.battleKite; return st;
 }
 /** Write what a run has done so far into the record and pay for new waves. Safe to call again and again: it only adds what is new since the last call. Returns what it paid.
@@ -2491,10 +2602,10 @@ function checkAch(g) { const out = []; for (const [k, name, , test] of /** @type
 
 module.exports = {
   loadoutOf, riteBuild, riteDone, riteSecs, noteBuy, noteCost, weaveView, wvSync, CHAPTERS, WV, wvBlank, wvClean,
-  xpNeed, rankOf, riftOpen, statsView, historyView, riftBegin, riftFloor, riftSettle, titleView, titleWear, titleSync, battleNew, battleBank, battleView, TITLES, buildPuzzle, profileView, questView, questSwap, questSync, questText, QK, ptsEarned, addXp, seedCx, cxView, attuneAdd, attuneRespec, attuneFree, ATT,
+  xpNeed, rankOf, riftOpen, statsView, historyView, riftBegin, riftFloor, riftSettle, titleView, titleWear, titleSync, battleSetup, battleNew, BIND_DEF, BIND_LABEL, bindSet, bindReset, bindClean, battleBank, battleView, TITLES, buildPuzzle, profileView, questView, questSwap, questSync, questText, QK, ptsEarned, addXp, seedCx, cxView, attuneAdd, attuneRespec, attuneFree, ATT,
   VERSION, KEY, PITY_N, ACTIVE_WINDOW_MS, CHAIN_RESET_MS, PUZZLE_KEY, LABEL, GLYPH_TEXT, ACH, STAR_GILD,
   defaults, toJSON, fromJSON, startPuzzle, pzValid, pzHint, starsFor, finishPuzzle, pityQ, pityRate, gildedTarget, solveMult, flourishOf,
-  tick, post, isActive, offline, runeView, levelRune, affordableRunes, shopView, buyItem, studyPrice, studyCost, studyFill, studyBuyN, studyBuy, ringsOf, spellInfo, validateSpell,
+  tick, post, isActive, offline, runeView, levelRune, affordableRunes, shopView, buyItem, studyPrice, studyCost, studyFill, studyMax, studyBuyN, studyBuy, ringsOf, spellInfo, validateSpell,
   setSpell, spellSnap, spellRestore, autoCompose, suggestedSpells, engineView, bestHarmony, apGain, axiomView, buyAxiom, ascend, dayKey, giftReady, claimGift, streakView, streakTouch, streakMult, openFaculties, openTabs, goalView, journeyView, levelPlan, GOAL_LINE, GATE_L, isVeteran, todaySync, todayView, payToday, startDaily, STREAK_CAP, STREAK_STEP, checkAch, tierName, modSlotCount, mix,
 };
 
@@ -3590,11 +3701,12 @@ function screenLibrary() {
   const s = G.s, items = E.shopView(G), cur = { insight: 'Insight', sp: 'Spell Power' };
   const list = items.map((i) => `<div class="panel shopitem"><b>${esc(i.name)}</b> <span class="tag">${fmt(i.cost)} ${cur[i.cur] || i.cur}</span><p class="mut" style="margin:.2rem 0">${esc(i.text)}</p>${i.lock ? `<p class="need">${esc(i.lock)}</p>` : i.can ? '' : `<p class="need">${fmt(i.short)} more ${cur[i.cur] || i.cur} needed.</p>`}<button class="${i.can ? 'primary' : ''}" data-act="buy" data-k="${i.k}" ${i.can ? '' : 'disabled'}>Buy</button></div>`).join('');
   const price = E.studyPrice(s), studyRows = F.map((f) => {
-    const L = s.level[f], ok = L >= 1 && L < P.maxLevel, rv = E.runeView(G, f), fill = E.studyFill(s, f), c1 = E.studyCost(s, 1), c5 = E.studyCost(s, 5), cf = fill > 0 ? E.studyCost(s, fill) : 0;
+    const L = s.level[f], ok = L >= 1 && L < P.maxLevel, rv = E.runeView(G, f), fill = E.studyFill(s, f), c1 = E.studyCost(s, 1), c5 = E.studyCost(s, 5), cf = fill > 0 ? E.studyCost(s, fill) : 0, mx = ok ? E.studyMax(s, f) : 0, cm = mx > 0 ? E.studyCost(s, mx) : 0;
     const dis = (/** @type {number} */ c) => (ok && s.insight >= c ? '' : 'disabled');
     const state = L === 0 ? 'Solve a puzzle to inscribe this rune first.' : L >= P.maxLevel ? 'At the highest level.' : `Level ${L}: ${Math.floor(s.shards[f])} of ${rv.cost} shards for the next level${rv.gn ? ' and ' + rv.gn + ' gilded (you hold ' + Math.floor(s.gilded) + ')' : ''}.`;
     const fillBtn = ok && fill > 0 ? `<button data-act="study-n" data-n="fill" data-f="${f}" ${dis(cf)} aria-label="To next level: +${fill * 10} shards &middot; ${fmt(cf)} Insight, ${FN[f]}" title="Buy ${fill} pack${fill > 1 ? 's' : ''} of ten shards: exactly enough shards for the next level">To next level: +${fill * 10} shards &middot; ${fmt(cf)} Insight</button>` : '';
-    return `<div class="studyrow" style="border-left:3px solid ${FCOL[f]}"><div class="sr-head"><b>${FN[f]}</b> <span class="mut">${esc(state)}</span></div><div class="seg"><button data-act="study" data-hold data-f="${f}" ${dis(c1)} style="border-color:${FCOL[f]}" aria-label="+10 shards &middot; ${fmt(c1)} Insight, ${FN[f]}" title="Ten shards for ${fmt(c1)} Insight">+10 shards &middot; ${fmt(c1)} Insight</button><button data-act="study-n" data-n="5" data-f="${f}" ${dis(c5)} aria-label="+50 shards &middot; ${fmt(c5)} Insight, ${FN[f]}">+50 shards &middot; ${fmt(c5)} Insight</button>${fillBtn}</div></div>`;
+    const maxBtn = mx > 5 ? `<button data-act="study-n" data-n="max" data-f="${f}" aria-label="Buy max: +${mx * 10} shards &middot; ${fmt(cm)} Insight, ${FN[f]}" title="Buy ${mx} packs of ten shards: all the Insight you can spend here">Buy max: +${mx * 10} shards &middot; ${fmt(cm)} Insight</button>` : '';
+    return `<div class="studyrow" style="border-left:3px solid ${FCOL[f]}"><div class="sr-head"><b>${FN[f]}</b> <span class="mut">${esc(state)}</span></div><div class="seg"><button data-act="study" data-hold data-f="${f}" ${dis(c1)} style="border-color:${FCOL[f]}" aria-label="+10 shards &middot; ${fmt(c1)} Insight, ${FN[f]}" title="Ten shards for ${fmt(c1)} Insight">+10 shards &middot; ${fmt(c1)} Insight</button><button data-act="study-n" data-n="5" data-f="${f}" ${dis(c5)} aria-label="+50 shards &middot; ${fmt(c5)} Insight, ${FN[f]}">+50 shards &middot; ${fmt(c5)} Insight</button>${fillBtn}${maxBtn}</div></div>`;
   }).join('');
   return `${coachHtml()}<h2>Library</h2><p class="mut">Insight comes from Transmute spells. Spell Power comes from Synth spells. Spend them here.</p><div class="grid">${list || '<p class="panel">You have bought everything for now.</p>'}</div>
 <div class="panel"><h3 style="margin-top:0">Study</h3><p>Turn Insight into shards for a rune: ten shards cost <b>${fmt(price)} Insight</b> now, and the price rises a little with every pack. Study cannot make gilded shards, so levels 5 to 10 still need your puzzles. You hold <b>${fmt(Math.floor(s.insight))} Insight</b>.</p>${studyRows}</div>`;
@@ -3659,21 +3771,21 @@ function titlesHtml() {
 function battleHtml() {
   const b = U.bt, v = E.battleView(G), on = (/** @type {any} */ x) => (x ? 'true' : 'false');
   if (b.phase === 'ready') return `<h2 id="ov-h">Iri's Battle</h2><p>Walls close in on Iri, change shape, and lunge. <b>Touching a wall ends the run.</b> The walls keep closing while you stand still, aim their lunges at the wall you are nearest, and later lunge in pairs. Steer to the open middle before they move, and into the new shape before it settles. Iri casts spells on her own; every kill pushes the walls back, so fight to keep them off. Crowds shove, so do not get pinned against a wall. Each level you pick one of three upgrades, kills charge Surgeburst, and every tenth wave has a boss. Clear ${v.end} waves to win.</p>${battleLendHtml()}${battleWeaveHtml()}
-<p class="mut">${v.done ? 'Every wave has paid its Level XP.' : `Reaching a new best wave pays Level XP (${v.next} for wave ${v.paid + 1}).`} Closing this window ends the run; the waves you cleared are already banked. Keys: 1, 2 and 3 pick an upgrade, B is Surgeburst, P pauses${G.m.set.keys ? '' : ' (letter shortcuts are off in Settings)'}.</p>
+<p class="mut">${v.done ? 'Every wave has paid its Level XP.' : `Reaching a new best wave pays Level XP (${v.next} for wave ${v.paid + 1}).`} Closing this window ends the run; the waves you cleared are already banked. Keys: 1, 2 and 3 pick an upgrade, ${bkey('burst')} is Surgeburst, ${bkey('pause')} pauses${G.m.set.keys ? '' : ' (letter shortcuts are off in Settings)'}.</p>
 <div class="row"><button class="primary" data-act="bt-start" data-focus>Start</button><button data-act="close-overlay">Close</button></div>`;
   if (b.phase === 'done') {
     const st = b.st, won = st.won, k = st.stats;
-    return `<h2 id="ov-h">${won ? 'Iri wins the Battle' : 'Iri falls on wave ' + st.wave}</h2><p>${won ? 'All ' + v.end + ' waves are clear.' : st.wallHit ? 'A closing wall caught Iri.' : 'The foes were too many this time.'} Best ever: wave <b>${v.best}</b> of ${v.end}.</p>
+    return `<h2 id="ov-h">${won ? 'Iri wins the Battle' : 'Iri falls on wave ' + st.wave}</h2><p>${won ? 'All ' + v.end + ' waves are clear.' : btKillerText(st)} Best ever: wave <b>${v.best}</b> of ${v.end}.</p>
 <ul class="bt-sum"><li>Level <b>${st.level}</b>, ${fmt(k.kills)} foes, ${k.bosses} boss${k.bosses === 1 ? '' : 'es'}, ${k.bursts} Surgeburst${k.bursts === 1 ? '' : 's'}, ${k.evos} evolution${k.evos === 1 ? '' : 's'}</li><li>${b.xp > 0 ? 'Banked <b>+' + b.xp + '</b> Level XP' + (b.ups > 0 ? ' and gained ' + b.ups + ' level' + (b.ups === 1 ? '' : 's') : '') : 'No new waves this run, so no Level XP'}</li></ul>
-<p id="bt-say" class="bt-sayline" role="status"></p><div class="row"><button class="primary" data-act="bt-start" data-focus>Fight again</button><button data-act="close-overlay">Close</button></div>`;
+<p id="bt-say" class="bt-sayline" role="status"></p><div class="row"><button class="primary" data-act="bt-start" data-focus>Fight again</button>${!won && b.rec && !b.rec.cut && b.rec.n > 0 ? '<button data-act="bt-lb">Watch Last Breath</button>' : ''}<button data-act="close-overlay">Close</button></div>`;
   }
-  return `<h2 id="ov-h">Iri's Battle</h2>
+  return `<h2 id="ov-h">Iri's Battle</h2>${b.phase === 'replay' ? `<p class="bt-lb"><b>Last Breath:</b> the final 5 seconds, slowed down.</p><div class="row"><button data-act="bt-lb-pause" data-focus>${b.lb.paused ? 'Play' : 'Pause'}</button><button data-act="bt-lb-end">Back to result</button></div>` : ''}
 <div class="bt-hud"><span>Wave <b id="bt-wave">1</b> of ${v.end}</span><span>Level <b id="bt-lv">1</b></span><span id="bt-kq" class="mut"></span><span id="bt-surge" class="bt-surge" hidden></span></div>
 <div class="bt-bars"><label>Health <span class="gbar"><i id="bt-hp" style="width:100%"></i></span></label><label>Experience <span class="gbar xp"><i id="bt-xp" style="width:0%"></i></span></label><label>Surgeburst <span class="gbar bu"><i id="bt-bu" style="width:0%"></i></span></label></div>
 <div class="bt-stage"><canvas id="bt-cv" width="640" height="400" role="img" aria-label="The arena, a ring of walls that closes in, changes shape and lunges; touching a wall ends the run. Iri starts in the middle and foes come out of the walls. Move her with the arrow keys or W, A, S, D, or drag on the arena."></canvas><canvas id="iri-bt" class="bt-iri" aria-hidden="true"></canvas><p id="bt-say" class="bt-say" hidden></p></div>
 <div id="bt-load" class="bt-load" role="list" aria-label="Iri's spells and passives"></div>
 <div id="bt-offers" class="bt-offers" role="group" aria-label="Choose an upgrade" hidden></div>
-<div class="row bt-ctl"><button data-act="bt-pause" data-focus aria-pressed="false">Pause</button><button data-act="bt-rite" id="bt-rite" aria-disabled="false">Rite${G.m.set.keys ? " (R)" : ""}</button><button data-act="bt-burst" id="bt-burst" aria-disabled="true">Surgeburst</button><button data-act="bt-auto" aria-pressed="${on(G.m.set.battleAuto)}">Iri chooses upgrades</button><button data-act="bt-kite" aria-pressed="${on(G.m.set.battleKite)}">Iri dodges for me</button><button data-act="bt-ward" aria-pressed="${on(G.m.set.battleWard)}">Ward: forgive one touch (next run)</button><button data-act="bt-speed" aria-pressed="${on(b.fast)}">Double speed</button><button data-act="close-overlay">Leave</button></div>
+<div class="row bt-ctl"${b.phase === 'replay' ? ' hidden style="display:none"' : ''}><button data-act="bt-pause" data-focus aria-pressed="false">Pause</button><button data-act="bt-rite" id="bt-rite" aria-disabled="false">Rite${G.m.set.keys ? " (" + bkey("rite") + ")" : ""}</button><button data-act="bt-burst" id="bt-burst" aria-disabled="true">Surgeburst</button><button data-act="bt-auto" aria-pressed="${on(G.m.set.battleAuto)}">Iri chooses upgrades</button><button data-act="bt-kite" aria-pressed="${on(G.m.set.battleKite)}">Iri dodges for me</button><button data-act="bt-ward" aria-pressed="${on(G.m.set.battleWard)}">Ward: forgive one touch (next run)</button><button data-act="bt-speed" aria-pressed="${on(b.fast)}">Double speed</button><button data-act="close-overlay">Leave</button></div>
 <p class="mut bt-help">Move Iri with W A S D or the arrow keys, or drag on the arena. Red rings mark a slam: step out before they close. A flashing wall is about to lunge (two flash together for a pincer); a dashed outline is the next shape. Walls never forgive a touch unless Ward is on.</p>
 <div id="bt-ritepick" class="row bt-ritepick" role="group" aria-label="Choose a Rite" hidden></div>
 <p id="bt-bank" class="mut" role="status"></p>`;
@@ -3741,6 +3853,7 @@ function renderOverlay() {
 }
 function openOverlay(name) { if (U.rite) riteBack(false); U.opener = document.activeElement; U.screen = name; renderOverlay(); }
 function closeOverlay() {
+  U.bindWait = null;
   { const sh = $('#overlay .sheet'); if (sh && !RM() && typeof sh.animate === 'function') { const rc = sh.getBoundingClientRect(), gh = document.createElement('div'), cl = /** @type {HTMLElement} */ (sh.cloneNode(true)); gh.className = 'ov-ghost'; gh.setAttribute('aria-hidden', 'true'); gh.inert = true;
     const src = sh.querySelectorAll('canvas'), dst = cl.querySelectorAll('canvas'); src.forEach((s, i) => { try { const d = /** @type {HTMLCanvasElement} */ (dst[i]); d.width = s.width; d.height = s.height; const cx2 = d.getContext('2d'); if (cx2) cx2.drawImage(s, 0, 0); } catch (e) { /* tainted or unsupported */ } });
     cl.querySelectorAll('[id],[data-act]').forEach((e) => { e.removeAttribute('id'); e.removeAttribute('data-act'); }); cl.removeAttribute('role'); const cs = getComputedStyle(sh); cl.classList.remove('sheet'); Object.assign(cl.style, { position: 'fixed', left: rc.left + 'px', top: rc.top + 'px', width: rc.width + 'px', margin: '0', animation: 'none', boxSizing: 'border-box', background: cs.background, border: cs.border, borderRadius: cs.borderRadius, padding: cs.padding, color: cs.color }); gh.appendChild(cl); document.body.appendChild(gh);
@@ -3772,8 +3885,8 @@ function journeyHtml() {
 }
 function helpHtml() {
   return `<h2 id="ov-h">How to play</h2><ol><li>Solve a puzzle to earn shards for its rune. Three stars need no hints, no more than two mistakes and a quick solve.</li><li>Spend shards to inscribe the rune to a higher level. From level 5 each level also needs gilded shards, which drop only from puzzles at tier 2 or higher.</li><li>Runes power spells. A spell that mixes three or more faculties earns Harmony, and Synth spells then make Spell Power.</li><li>Scribe familiars solve puzzles slowly while you do other things, and spells work while you are away.</li><li>Ascend when every rune is at level 10 to get Axioms and run faster.
-At tier 2 Iri can fight. Your scribed spells set her starting powers (Transcription). In a fight press R to cast a Rite: solve one real puzzle, with no timer, and that faculty's power surges. New waves pay Cinders, which buy Field Notes that make Rites last longer. The Hall (J) keeps the Chronicle, achievements, titles and your record.</li></ol>
-<h3>Your journey</h3>${journeyHtml()}<h3>Keys</h3><p>Arrow keys move around puzzles. Enter or Space acts. Number keys fill Sudoku and toggle gates. Letter keys type anagram words. H gives a hint (costs a star). Esc leaves a puzzle. Alt+1 to Alt+5 switch sections. N plays the next puzzle after a solve, J opens the Hall and ? lists every key. In a fight: P pauses, R casts a Rite, B fires Surgeburst. You can turn the letter and number shortcuts off in Settings.</p>
+At tier 2 Iri can fight. Your scribed spells set her starting powers (Transcription). In a fight press ${bkey('rite')} to cast a Rite: solve one real puzzle, with no timer, and that faculty's power surges. New waves pay Cinders, which buy Field Notes that make Rites last longer. The Hall (J) keeps the Chronicle, achievements, titles and your record.</li></ol>
+<h3>Your journey</h3>${journeyHtml()}<h3>Keys</h3><p>Arrow keys move around puzzles. Enter or Space acts. Number keys fill Sudoku and toggle gates. Letter keys type anagram words. H gives a hint (costs a star). Esc leaves a puzzle. Alt+1 to Alt+5 switch sections. N plays the next puzzle after a solve, J opens the Hall and ? lists every key. In a fight: ${bkey('pause')} pauses, ${bkey('rite')} casts a Rite, ${bkey('burst')} fires Surgeburst. You can turn the letter and number shortcuts off in Settings.</p>
 <h3>Lessons you have seen</h3>${helpLessons()}<div class="row"><button data-act="lesson-replay">${LS.on(G) ? 'Replay the lessons' : 'Turn lessons back on'}</button><button class="primary" data-act="close-overlay" data-focus>Close</button></div>`;
 }
 function settingsHtml() {
@@ -3781,9 +3894,10 @@ function settingsHtml() {
   return `<h2 id="ov-h">Settings</h2>
 <h3>Sound and motion</h3>${chk('sound', 'Sound')}<label class="opt">Volume <input type="range" min="0" max="1" step="0.05" value="${st.volume}" data-vol aria-label="Volume"></label>${chk('music', 'Background music (changes with the puzzle)')}<label class="opt">Music volume <input type="range" min="0" max="1" step="0.05" value="${st.musicVol}" data-mvol aria-label="Music volume"></label>
 <label class="opt">Reduce motion <select data-rm aria-label="Reduce motion"><option value="auto" ${st.reduce === null ? 'selected' : ''}>Follow my device</option><option value="on" ${st.reduce === true ? 'selected' : ''}>Always on</option><option value="off" ${st.reduce === false ? 'selected' : ''}>Always off</option></select></label>
-<h3>Puzzle helpers (take effect on the next puzzle)</h3>${chk('colour', 'Shade sorting: add Roman numerals so colour is not needed')}${chk('patterns', 'Pipe: draw connected pipes with a dashed pattern')}${chk('zen', 'Stopwatch Zen: slower marker, wider zone, same rewards')}${chk('dyslexia', 'Anagram: wide letter spacing')}${chk('keys', 'Letter and number shortcuts (H for hint)')}${chk('riftRelax', 'Rift: relaxed clocks, twice the time on every floor')}${chk('iriVoice', 'Iri speaks: short spoken lines from your flame')}${chk('battleAuto', 'Battle: Iri picks the level-up upgrades')}
+<h3>Puzzle helpers (take effect on the next puzzle)</h3>${chk('colour', 'Shade sorting: add Roman numerals so colour is not needed')}${chk('patterns', 'Pipe: draw connected pipes with a dashed pattern')}${chk('zen', 'Stopwatch Zen: slower marker, wider zone, same rewards')}${chk('dyslexia', 'Anagram: wide letter spacing')}${chk('keys', 'Letter and number shortcuts (H for hint)')}${chk('riftRelax', 'Rift: relaxed clocks, twice the time on every floor')}${chk('iriVoice', 'Iri speaks: short spoken lines from your flame')}${chk('battleAuto', 'Battle: Iri picks the level-up upgrades')}${chk('calm', 'Battle: Calm Mode, no lunging walls, slower closing, gentler drift and turn (same XP)')}
 <h3>Display and feel</h3><label class="opt">Big numbers <select data-nf aria-label="Big numbers"><option value="short" ${st.numfmt !== 'full' ? 'selected' : ''}>Short (12.3K)</option><option value="full" ${st.numfmt === 'full' ? 'selected' : ''}>Full (12,345)</option></select></label>${chk('haptics', 'Vibrate on solves and level-ups (phones that support it)')}
 <h3>Game</h3>${chk('autoLevel', 'Inscribe runes automatically')}${chk('autoCompose', 'Compose spells automatically')}${chk('autoNext', 'After a solve, start the next puzzle (lowest rune) by itself after 2 seconds')}<label class="opt"><input type="checkbox" data-lessons ${LS.on(G) ? 'checked' : ''}> Guided lessons: short cards that teach each new idea as it unlocks</label>
+<h3>Fight keys</h3><p class="mut" id="bind-help">The arrow keys always move Iri too. Choose Change, then press the key you want. Esc cancels.</p><div class="binds">${Object.keys(E.BIND_LABEL).map((a) => `<div class="row"><span>${E.BIND_LABEL[a]}</span> <kbd>${esc(bkey(a))}</kbd> <button data-act="bind-start" data-a="${a}" aria-describedby="bind-help">${U.bindWait === a ? 'Press a key...' : 'Change'}</button></div>`).join('')}<div class="row"><button data-act="bind-reset">Reset fight keys</button></div></div><p class="mut" id="bind-msg" role="status" aria-live="polite">${esc(U.bindMsg || '')}</p>
 <h3>Your save</h3><div class="row"><button data-act="export-save">Download save</button><label class="filebtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg><span>Load a save</span><input type="file" accept=".json,application/json" data-import aria-label="Load a save file"></label></div>
 <div class="row"><button data-act="reset-game">Start a new game&hellip;</button></div><p class="mut">Saves stay in this browser. Clearing browser data erases them, so download a copy now and then.</p>
 <div class="row"><button class="primary" data-act="close-overlay" data-focus>Done</button></div>`;
@@ -3996,6 +4110,7 @@ function picHtml(id) {
 const FL = /** @type {any} */ (require)('./flame');
 const VO = /** @type {any} */ (require)('./voice');
 const BT = /** @type {any} */ (require)('./battle');
+const RP = /** @type {any} */ (require)('./replay');
 /** @type {any} */ let IRI = null;
 /** @type {any} */ let iriV = null;
 let iriHide = 0, iriLastLine = '', iriStageSeen = -1, iriPrevExpr = '';
@@ -4182,7 +4297,7 @@ function hallHtml() {
   return `<h2 id="ov-h">Hall</h2>${bar}<div class="hall-body" id="hall-panel" role="tabpanel" aria-labelledby="hall-t-${tab}">${body}</div><div class="row"><button class="primary" data-act="close-overlay">Close</button></div>`;
 }
 function keysHtml() {
-  const K = [['Anywhere', [['?', 'This list'], ['J', 'Open the Hall'], ['Alt+1 to Alt+5', 'Switch sections'], ['Esc', 'Close a window or leave a puzzle']]], ['After a solve', [['N or Enter', 'Next puzzle (lowest rune first)']]], ['In a puzzle', [['Arrows', 'Move'], ['Enter or Space', 'Act'], ['Letters', 'Type anagram words'], ['1 to 4', 'Fill Sudoku, toggle gates'], ['H', 'Hint (costs a star)']]], ['In a fight', [['WASD or arrows', 'Move Iri'], ['P', 'Pause'], ['R', 'Cast a Rite'], ['B', 'Surgeburst at Iri'], ['1 to 3', 'Pick an upgrade']]]];
+  const K = [['Anywhere', [['?', 'This list'], ['J', 'Open the Hall'], ['Alt+1 to Alt+5', 'Switch sections'], ['Esc', 'Close a window or leave a puzzle']]], ['After a solve', [['N or Enter', 'Next puzzle (lowest rune first)']]], ['In a puzzle', [['Arrows', 'Move'], ['Enter or Space', 'Act'], ['Letters', 'Type anagram words'], ['1 to 4', 'Fill Sudoku, toggle gates'], ['H', 'Hint (costs a star)']]], ['In a fight', [[bkey('up') + bkey('left') + bkey('down') + bkey('right') + ' or arrows', 'Move Iri'], [bkey('pause'), 'Pause'], [bkey('rite'), 'Cast a Rite'], [bkey('burst'), 'Surgeburst at Iri'], ['1 to 3', 'Pick an upgrade']]]];
   return `<h2 id="ov-h">Keys</h2>${K.map(([h, rows]) => `<h3>${h}</h3><dl class="keys">${/** @type {any[]} */ (rows).map(([k, d]) => `<dt><kbd>${esc(k)}</kbd></dt><dd>${esc(d)}</dd>`).join('')}</dl>`).join('')}<p class="mut">Letter shortcuts can be turned off in Settings.</p><div class="row"><button class="primary" data-act="close-overlay" data-focus>Close</button></div>`;
 }
 /** Spread free Attunement points one at a time across bonuses that are still under their cap. Returns how many were placed. */
@@ -4201,7 +4316,7 @@ function battleWeaveHtml() {
   const lines = lo.lines.length ? lo.lines.map((/** @type {any} */ l) => `<li><b style="color:${FCOL[l.f]}">${esc(FN[l.f])}</b> &rarr; Iri ${lo.on ? 'starts' : 'would start'} with ${esc(l.name)} at rank ${l.rank} <span class="mut">(${l.from} scribed spell${l.from === 1 ? '' : 's'} use it)</span></li>`).join('') : '<li class="mut">Scribe spells in the Scriptorium and their faculties become Iri\'s starting passives.</li>';
   const notes = v.notes.map((/** @type {any} */ n) => `<li><b style="color:${FCOL[n.f]}">${esc(FN[n.f])}</b> ${esc(n.name)} Rite lasts ${n.secs} s &middot; notes ${n.n} of ${n.max} ${n.n >= n.max ? '' : `<button data-act="wv-note" data-f="${n.f}"${v.cinders >= n.cost ? '' : ' aria-disabled="true"'}>Add a note (${n.cost} Cinders)</button>`}</li>`).join('');
   return `<div class="panel bt-weave"><h3 style="margin-top:0">Transcription</h3><ul>${lines}</ul><button data-act="bt-trans" aria-pressed="${lo.on ? 'true' : 'false'}">Start with my scribed spells: ${lo.on ? 'on' : 'off'}</button>
-<h3>Rites and Field Notes</h3><p class="mut">In a fight, ${G.m.set.keys ? 'press R or the Rite button' : 'use the Rite button'}, pick a faculty and solve one of its real puzzles. There is no timer and the fight waits. Solving it lends Iri that faculty's passive for a while, once per wave. You have <b>${fmt(v.cinders)}</b> Cinders, which new waves pay. Rites never pay shards.</p><ul>${notes}</ul></div>`;
+<h3>Rites and Field Notes</h3><p class="mut">In a fight, ${G.m.set.keys ? 'press ' + bkey('rite') + ' or the Rite button' : 'use the Rite button'}, pick a faculty and solve one of its real puzzles. There is no timer and the fight waits. Solving it lends Iri that faculty's passive for a while, once per wave. You have <b>${fmt(v.cinders)}</b> Cinders, which new waves pay. Rites never pay shards.</p><ul>${notes}</ul></div>`;
 }
 function chronicleHtml() { return `<h2 id="ov-h">Chronicle</h2>${chronicleBody()}<div class="row"><button class="primary" data-act="close-overlay" data-focus>Close</button></div>`; }
 function chronicleBody() {
@@ -4236,7 +4351,7 @@ function riteWin() { const pz = U.pz; if (!pz || pz.done) return; stopRaf(); pz.
 function riteBack(won) {
   const R = U.rite; U.rite = null; stopRaf(); if (U.pz) U.pz.done = true; U.pz = null; U.result = null;
   const b = U.bt; if (!R || !b || !b.st || b.phase !== 'fight') { render(); return; }
-  let rep = null; if (won) { rep = E.riteDone(G, R.f, b.st); Snd.gift(); iriEv('solve3'); save(); }
+  let rep = null; if (won) { rep = E.riteDone(G, R.f, b.st); RP.surge(b.rec, rep.pid, rep.secs); Snd.gift(); iriEv('solve3'); save(); }
   b.sigL = ''; b.sigO = ''; if (R.tab) U.tab = R.tab; render(); U.screen = 'battle'; renderOverlay(); iriPaint(); btBindCanvas(); btHud(); btLoadout(); btOffers(); btDraw(); if (b.prePause) { b.paused = false; btPause(true); } else btPause(false);
   ritePortal(R.f, 'out');
   if (rep && !RM()) { const pc = BT.PASSIVES[rep.pid].color; b.fx.push({ k: 'ring', x: b.st.px, y: b.st.py, t: 0, max: 0.6, r1: 140, color: pc }, { k: 'flash', t: 0, max: 0.35, color: pc }); b.stop = 0.14; btDraw(); }
@@ -4247,7 +4362,7 @@ function btOpen() { titleWatch(true); U.bt = { phase: 'ready', st: null, paused:
 /** Begin a run. */
 function btStart() {
   const b = U.bt; if (!b) return; if (b.raf) cancelAnimationFrame(b.raf);
-  Object.assign(b, { phase: 'fight', st: E.battleNew(G), paused: false, acc: 0, last: 0, raf: 0, fx: [], shake: 0, xp: 0, ups: 0, sigL: '', sigO: '', low: false, boss: false, keys: {}, ptr: null, best0: G.m.battle.best, trail: [], born: new Map(), stop: 0 });
+  const su = E.battleSetup(G); Object.assign(b, { phase: 'fight', lb: null, fin: null, st: E.battleNew(G, su), rec: RP.start(su.seed, su.hero, su.opts), paused: false, acc: 0, last: 0, raf: 0, fx: [], shake: 0, xp: 0, ups: 0, sigL: '', sigO: '', low: false, boss: false, keys: {}, ptr: null, best0: G.m.battle.best, trail: [], born: new Map(), stop: 0 });
   renderOverlay(); iriPaint(); btBindCanvas(); btHud(); btLoadout(); btOffers(); btDraw(); btRun();
   announce('The battle begins. Wave 1.');
 }
@@ -4276,7 +4391,7 @@ function btAdvance(sec) {
   btInput(b);
   while (b.acc >= BT.TICK && n < 12 && !st.over) {
     if (st.pending.length && !st.auto) { b.acc = 0; break; }
-    BT.step(st, BT.TICK); b.acc -= BT.TICK; n++; btEvents(); if (U.bt !== b || b.phase !== 'fight') return;
+    RP.tick(b.rec, st); BT.step(st, BT.TICK); b.acc -= BT.TICK; n++; btEvents(); if (U.bt !== b || b.phase !== 'fight') return;
   }
   if (b.acc > 0.5) b.acc = 0;
   btHud(); btLoadout(); btOffers();
@@ -4307,6 +4422,47 @@ function btEvents() {
     }
   }
   if (st.hp / st.hpMax < 0.3 && !b.low) { b.low = true; announce('Health low.'); } else if (st.hp / st.hpMax > 0.5) b.low = false;
+}
+/** The sentence that names what ended the run. @param {any} st */
+function btKillerText(st) {
+  const k = RP.killer(st); if (!k) return st.wallHit ? 'A closing wall caught Iri.' : 'The foes were too many this time.';
+  return 'The ' + k.dir + ' wall caught Iri' + (k.pincer ? ' in a pincer lunge' : k.act === 'lunging' ? ' as it lunged' : k.act === 'shifting' ? ' as the walls changed shape' : ' as the walls closed in') + '.';
+}
+const LB_TICKS = 150, LB_SLOW = 0.35;   // Last Breath: the final 5 s of game time, played at about a third of speed
+/** Replay the last 5 seconds of a lost run in slow motion. Starts paused under reduced motion or Calm Mode. */
+function btLb() {
+  const b = U.bt; if (!b || b.phase !== 'done' || !b.rec || !b.st || b.st.won) return;
+  const p = RP.player(b.rec); if (!p) { btSet('#bt-say', 'This run was too long to replay.'); return; }
+  const from = Math.max(0, p.total - LB_TICKS); while (p.n < from && p.step());
+  BT.drain(p.st); b.trail = []; b.born = new Map(); b.fin = b.st; b.st = p.st; b.lb = { p, acc: 0, paused: RM() || !!G.m.set.calm }; b.phase = 'replay'; b.fx = []; b.shake = 0; b.stop = 0;
+  renderOverlay(); iriPaint(); btBindCanvas(); btDraw();
+  announce('Last Breath. The final five seconds, in slow motion.' + (b.lb.paused ? ' Press Play to watch.' : ''));
+  btLbRun();
+}
+function btLbRun() { const b = U.bt; if (!b || b.phase !== 'replay' || b.raf || b.lb.paused || typeof requestAnimationFrame !== 'function') return; b.last = 0; b.raf = requestAnimationFrame(btLbFrame); }
+/** @param {number} ts */
+function btLbFrame(ts) {
+  const b = U.bt; if (!b) return; b.raf = 0;
+  if (b.phase !== 'replay' || U.screen !== 'battle' || b.lb.paused) return;
+  const dt = b.last ? Math.min(0.25, (ts - b.last) / 1000) : 0; b.last = ts; btLbAdvance(dt);
+  if (U.bt === b && b.phase === 'replay') { btDraw(); if (!b.lb.paused) b.raf = requestAnimationFrame(btLbFrame); }
+}
+/** Step the replay by sec of real time (a third of that in game time). The loop calls this; so can a test. @param {number} sec */
+function btLbAdvance(sec) {
+  const b = U.bt; if (!b || b.phase !== 'replay') return; const L = b.lb; L.acc += sec * LB_SLOW; let n = 0;
+  while (L.acc >= BT.TICK && n < 12 && !L.p.done) { L.p.step(); L.acc -= BT.TICK; n++; }
+  BT.drain(L.p.st); if (L.p.done) btLbEnd(true);
+}
+/** @param {boolean} [natural] the replay played out */
+function btLbEnd(natural) {
+  const b = U.bt; if (!b || b.phase !== 'replay') return; if (b.raf) cancelAnimationFrame(b.raf); b.raf = 0;
+  b.st = b.fin; b.fin = null; b.lb = null; b.phase = 'done'; renderOverlay(); iriPaint();
+  announce(natural ? btKillerText(b.st) : 'Back at the result.'); const w = $('[data-act="bt-lb"]'); if (w) w.focus();
+}
+function btLbPause() {
+  const b = U.bt; if (!b || b.phase !== 'replay') return; b.lb.paused = !b.lb.paused;
+  const a = $('[data-act="bt-lb-pause"]'); if (a) { a.textContent = b.lb.paused ? 'Play' : 'Pause'; }
+  if (b.lb.paused) { if (b.raf) cancelAnimationFrame(b.raf); b.raf = 0; } else btLbRun();
 }
 /** Bank the run so far; show and return what it paid. */
 function btBank() {
@@ -4341,15 +4497,15 @@ function btAutoPause() { const b = U.bt; if (b && b.phase === 'fight' && !b.paus
 /** @param {number} i */
 function btPick(i) {
   const b = U.bt; if (!b || !b.st || b.phase !== 'fight') return; const v = BT.view(b.st), o = v.offers && v.offers[i]; if (!o || b.st.auto) return;
-  if (BT.choose(b.st, i)) { Snd.tap(); announce(o.name + '.'); btEvents(); btHud(); btLoadout(); btOffers(); if (!b.paused) btRun(); btDraw(); }
+  if (BT.choose(b.st, i)) { RP.pick(b.rec, i); Snd.tap(); announce(o.name + '.'); btEvents(); btHud(); btLoadout(); btOffers(); if (!b.paused) btRun(); btDraw(); }
 }
 /** Surgeburst, from the button, B, or a click on the arena. @param {number} [x] @param {number} [y] */
 function btBurst(x, y) {
   const b = U.bt; if (!b || !b.st || b.phase !== 'fight' || b.paused) return;
-  if (BT.burst(b.st, x, y)) { btEvents(); btHud(); btDraw(); } else { Snd.miss(); announce(b.st.burst >= 100 ? 'Not now.' : 'Surgeburst is charging, ' + Math.floor(b.st.burst) + ' percent.'); }
+  if (BT.burst(b.st, x, y)) { RP.burst(b.rec, x, y); btEvents(); btHud(); btDraw(); } else { Snd.miss(); announce(b.st.burst >= 100 ? 'Not now.' : 'Surgeburst is charging, ' + Math.floor(b.st.burst) + ' percent.'); }
 }
 function btAuto() {
-  const b = U.bt; if (!b) return; G.m.set.battleAuto = !G.m.set.battleAuto; if (b.st) b.st.auto = !!G.m.set.battleAuto; save();
+  const b = U.bt; if (!b || b.phase === 'replay') return; G.m.set.battleAuto = !G.m.set.battleAuto; if (b.st) b.st.auto = !!G.m.set.battleAuto; save();
   const a = $('[data-act="bt-auto"]'); if (a) a.setAttribute('aria-pressed', G.m.set.battleAuto ? 'true' : 'false');
   announce(G.m.set.battleAuto ? 'Iri now chooses upgrades.' : 'You choose upgrades.'); btOffers(); if (b.st && b.phase === 'fight' && !b.paused) btRun();
 }
@@ -4359,30 +4515,33 @@ function btKey(e) {
   const b = U.bt; if (!b || b.phase !== 'fight' || !G.m.set.keys || e.ctrlKey || e.metaKey || e.altKey) return false;
   const k = e.key.toLowerCase();
   if (k === '1' || k === '2' || k === '3') { btPick(+k - 1); return true; }
-  if (BT_MOVE[k]) { b.keys[BT_MOVE[k]] = true; return true; }
-  if (k === 'b') { btBurst(); return true; }
-  if (k === 'p') { btPause(); return true; }
-  if (k === 'r') { btRiteMenu(); return true; }
+  const mv = bindMap(), bd = G.m.set.bind || E.BIND_DEF;
+  if (mv[k]) { b.keys[mv[k]] = true; return true; }
+  if (k === bd.burst) { btBurst(); return true; }
+  if (k === bd.pause) { btPause(); return true; }
+  if (k === bd.rite) { btRiteMenu(); return true; }
   return false;
 }
-/** Movement keys: W A S D and the arrows, held. */
-const BT_MOVE = /** @type {Record<string, string>} */ ({ w: 'u', arrowup: 'u', s: 'd', arrowdown: 'd', a: 'l', arrowleft: 'l', d: 'r', arrowright: 'r' });
+/** Movement keys: the four bound keys and the arrows, held. Returns key -> direction. */
+function bindMap() { const b = G.m.set.bind || E.BIND_DEF; return /** @type {Record<string, string>} */ ({ [b.up]: 'u', [b.down]: 'd', [b.left]: 'l', [b.right]: 'r', arrowup: 'u', arrowdown: 'd', arrowleft: 'l', arrowright: 'r' }); }
+/** The key an action is on, for the words on screen. @param {string} a */
+function bkey(a) { const b = G && G.m.set.bind; return String((b && b[a]) || E.BIND_DEF[a]).toUpperCase(); }
 /** @param {KeyboardEvent} e */
-function btKeyUp(e) { const b = U.bt; if (b && b.keys && BT_MOVE[e.key.toLowerCase()]) b.keys[BT_MOVE[e.key.toLowerCase()]] = false; }
+function btKeyUp(e) { const b = U.bt; if (!b || !b.keys) return; const d = bindMap()[e.key.toLowerCase()]; if (d) b.keys[d] = false; }
 /** Turn held keys or a held pointer into one move vector on the simulation. @param {any} b */
 function btInput(b) {
   const st = b.st; let x = (b.keys.r ? 1 : 0) - (b.keys.l ? 1 : 0), y = (b.keys.d ? 1 : 0) - (b.keys.u ? 1 : 0);
   if (!x && !y && b.ptr) { const dx = b.ptr.x - st.px, dy = b.ptr.y - st.py, dd = Math.hypot(dx, dy); if (dd > 12) { x = dx / dd * Math.min(1, dd / 40); y = dy / dd * Math.min(1, dd / 40); } }
   st.kite = !!G.m.set.battleKite; st.mx = x; st.my = y;
 }
-function btKite() { const b = U.bt; if (!b) return; G.m.set.battleKite = !G.m.set.battleKite; if (b.st) b.st.kite = !!G.m.set.battleKite; save(); const a = $('[data-act="bt-kite"]'); if (a) a.setAttribute('aria-pressed', G.m.set.battleKite ? 'true' : 'false'); announce(G.m.set.battleKite ? 'Iri dodges for you.' : 'You move Iri.'); }
+function btKite() { const b = U.bt; if (!b || b.phase === 'replay') return; G.m.set.battleKite = !G.m.set.battleKite; if (b.st) b.st.kite = !!G.m.set.battleKite; save(); const a = $('[data-act="bt-kite"]'); if (a) a.setAttribute('aria-pressed', G.m.set.battleKite ? 'true' : 'false'); announce(G.m.set.battleKite ? 'Iri dodges for you.' : 'You move Iri.'); }
 /** The numbers on screen. Touches the page only when a value changed. */
 function btHud() {
   const b = U.bt; if (!b || !b.st || b.phase !== 'fight') return; const v = BT.view(b.st);
   btSet('#bt-wave', v.wave); btSet('#bt-lv', v.level); btSet('#bt-kq', b.st.bossAlive || (v.wave % 10 === 0) ? 'Boss wave' : v.kills + ' of ' + v.quota + ' foes');
   { const sg = b.st.surge, sel = $('#bt-surge'); if (sel) { if (sg && sg.t > 0) { const tx = BT.PASSIVES[sg.id].name + ' surge, ' + Math.ceil(sg.t) + ' s'; if (sel.textContent !== tx) sel.textContent = tx; sel.hidden = false; } else if (!sel.hidden) { sel.hidden = true; sel.textContent = ''; } } const rb = $('#bt-rite'); if (rb) rb.setAttribute('aria-disabled', b.st.riteWave === b.st.wave ? 'true' : 'false'); }
   btBar('#bt-hp', 100 * v.hp / v.hpMax); btBar('#bt-xp', v.xpPct); btBar('#bt-bu', v.burst);
-  const bu = /** @type {HTMLElement | null} */ ($('#bt-burst')); if (bu) { const ready = v.burst >= 100, t = ready ? 'Surgeburst: ready (B)' : 'Surgeburst ' + Math.floor(v.burst) + '%'; if (bu.textContent !== t) bu.textContent = t; bu.setAttribute('aria-disabled', ready ? 'false' : 'true'); bu.classList.toggle('ready', ready); }
+  const bu = /** @type {HTMLElement | null} */ ($('#bt-burst')); if (bu) { const ready = v.burst >= 100, t = ready ? 'Surgeburst: ready (' + bkey('burst') + ')' : 'Surgeburst ' + Math.floor(v.burst) + '%'; if (bu.textContent !== t) bu.textContent = t; bu.setAttribute('aria-disabled', ready ? 'false' : 'true'); bu.classList.toggle('ready', ready); }
 }
 function btLoadout() {
   const b = U.bt, el = $('#bt-load'); if (!b || !b.st || !el) return; const v = BT.view(b.st);
@@ -4405,7 +4564,7 @@ function btFx(dt) {
 }
 
 /** Toggle the Ward: the first touch of a wall is forgiven. Applies from the next run. */
-function btWard() { const b = U.bt; if (!b) return; G.m.set.battleWard = !G.m.set.battleWard; save(); const a = $('[data-act="bt-ward"]'); if (a) a.setAttribute('aria-pressed', G.m.set.battleWard ? 'true' : 'false'); announce(G.m.set.battleWard ? 'Ward on for the next run: the first wall touch is forgiven.' : 'Ward off.'); }
+function btWard() { const b = U.bt; if (!b || b.phase === 'replay') return; G.m.set.battleWard = !G.m.set.battleWard; save(); const a = $('[data-act="bt-ward"]'); if (a) a.setAttribute('aria-pressed', G.m.set.battleWard ? 'true' : 'false'); announce(G.m.set.battleWard ? 'Ward on for the next run: the first wall touch is forgiven.' : 'Ward off.'); }
 /** @param {any} st @param {number} k */
 function btSide(st, k) { const r = st.ring, nx = r.nx[k], ny = r.ny[k]; return Math.abs(nx) > Math.abs(ny) ? (nx > 0 ? 'right' : 'left') : (ny > 0 ? 'bottom' : 'top'); }
 /** Paint the closing walls: tunnel echoes, the wall rim, the next shape, and the zone a lunge is about to take. @param {CanvasRenderingContext2D} x @param {any} st @param {boolean} rm @param {number} tm */
@@ -4432,7 +4591,7 @@ function btDraw() {
   if (c.width !== W * k) { c.width = W * k; c.height = H * k; }
   const x = c.getContext('2d'); if (!x) return; x.setTransform(k, 0, 0, k, 0, 0);
   { const ir = /** @type {HTMLElement | null} */ ($('#iri-bt')); if (ir) { const cw = c.clientWidth || W, ch = c.clientHeight || H, tf = `translate(${(cx * cw / W).toFixed(1)}px,${(cy * ch / H).toFixed(1)}px) translate(-50%,-56%)`; if (ir.style.transform !== tf) ir.style.transform = tf; const sg = st.surge && st.surge.t > 0 ? BT.PASSIVES[st.surge.id].color : '', fl = sg ? `drop-shadow(0 0 6px ${sg}) drop-shadow(0 0 14px ${sg})` : ''; if (ir.style.filter !== fl) ir.style.filter = fl; } }
-  const rm = RM(), tm = performance.now() / 1000;
+  const rm = RM() || !!G.m.set.calm, tm = performance.now() / 1000;
   x.fillStyle = '#0d0b24'; x.fillRect(0, 0, W, H);
   const g = x.createRadialGradient(cx, cy, 10, cx, cy, 330); g.addColorStop(0, '#2a2266'); g.addColorStop(1, '#0d0b24'); x.fillStyle = g; x.fillRect(0, 0, W, H);
   x.strokeStyle = 'rgba(255,255,255,.04)'; x.lineWidth = 1; x.beginPath(); for (let i = 40; i < W; i += 40) { x.moveTo(i, 0); x.lineTo(i, H); } for (let j = 40; j < H; j += 40) { x.moveTo(0, j); x.lineTo(W, j); } x.stroke();
@@ -4556,6 +4715,9 @@ function act(a, el) {
     case 'rift-leave': riftLeave(); break;
     case 'open-battle': btOpen(); break;
     case 'bt-start': btStart(); break;
+    case 'bt-lb': btLb(); break;
+    case 'bt-lb-pause': btLbPause(); break;
+    case 'bt-lb-end': btLbEnd(false); break;
     case 'bt-rite': btRiteMenu(); break;
     case 'bt-rite-go': riteStart(String(d.f)); break;
     case 'bt-trans': G.m.set.transcribe = !G.m.set.transcribe; save(); renderOverlay(); iriPaint(); announce('Starting with your scribed spells: ' + (G.m.set.transcribe ? 'on.' : 'off.')); { const tb = $('[data-act="bt-trans"]'); if (tb) /** @type {HTMLElement} */ (tb).focus(); } break;
@@ -4616,7 +4778,7 @@ function act(a, el) {
     case 'att-respec': { if (E.attuneRespec(G)) { Snd.coin(); announce('All points returned.'); lvlWatch(); renderOverlay(); const a = $('#overlay [data-act="att-add"]'); if (a) /** @type {HTMLElement} */ (a).focus({ preventScroll: true }); save(); } break; }
     case 'open-iri': openOverlay('iri'); iriPaint(); break;
     case 'iri-codex': closeOverlay(); go('codex'); break;
-    case 'study-n': { const was = document.activeElement; const n = d.n === 'fill' ? E.studyFill(G.s, d.f) : parseInt(d.n, 10) || 0; const b = n > 0 ? E.studyBuyN(G, d.f, n) : 0; if (b) { Snd.coin(); announce('Studied ' + FN[d.f] + '. ' + b * 10 + ' shards added.'); render(); refocus(was); save(); } break; }
+    case 'study-n': { const was = document.activeElement; const n = d.n === 'fill' ? E.studyFill(G.s, d.f) : d.n === 'max' ? E.studyMax(G.s, d.f) : parseInt(d.n, 10) || 0; const b = n > 0 ? E.studyBuyN(G, d.f, n) : 0; if (b) { Snd.coin(); announce('Studied ' + FN[d.f] + '. ' + b * 10 + ' shards added.'); render(); refocus(was); save(); } break; }
     case 'edit-spell': {
       const r = +d.r, k = +d.k, ex = (E.ringsOf(G.s)[r] || [])[k];
       U.editor = { ring: r, k, isNew: !ex, spec: ex ? { trig: ex.trig, eff: ex.eff, mods: ex.mods.slice(), faculties: ex.faculties.slice() } : newSpec() };
@@ -4654,6 +4816,8 @@ function act(a, el) {
     case 'lesson-show': lessonShow(); break;
     case 'lesson-replay': LS.replay(G); U.lessonGap = 0; save(); closeOverlay(); lessonRender(); announce('Lessons restarted.'); break;
     case 'close-overlay': closeOverlay(); break;
+    case 'bind-start': { const a = el.getAttribute('data-a'); U.bindWait = a; U.bindMsg = 'Press the new key for ' + E.BIND_LABEL[a] + '. Esc cancels.'; renderOverlay(); bindFocus(a); announce(U.bindMsg); break; }
+    case 'bind-reset': E.bindReset(G); U.bindWait = null; U.bindMsg = 'Fight keys are back to the defaults.'; save(); renderOverlay(); announce(U.bindMsg); break;
     case 'export-save': download('codex-omnia-save.json', E.toJSON(G)); break;
     case 'export-times': {
       const rows = ['faculty,tier,ms,stars,hints,mistakes,when,shards,gilded,xp,daily'].concat(G.m.log.map((l) => [l.f, l.tier, l.ms, l.stars, l.hints, l.mistakes, l.at ? new Date(l.at).toISOString() : '', l.shards, l.gilded, l.xp, l.daily].join(',')));
@@ -4709,6 +4873,7 @@ function trapFocus(e) {
 }
 function onKey(e) {
   if (!G) return;
+  if (U.bindWait) { if (U.screen === 'settings') { bindCapture(e); return; } U.bindWait = null; }
   if (U.moment) { if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); closeMoment(); } else if (e.key === 'Tab') e.preventDefault(); return; }
   if (U.screen === 'battle' && btKey(e)) { e.preventDefault(); return; }
   if (U.screen) { if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); } else if (e.key === 'Tab') trapFocus(e); return; }
@@ -4721,6 +4886,16 @@ function onKey(e) {
   }
   if (puzzleKey(e)) { e.preventDefault(); if (e.key === ' ') U.eatSpaceUp = true; }
 }
+/** Settings is waiting for a fight key: take the next key press as the answer. @param {KeyboardEvent} e */
+function bindCapture(e) {
+  if (/^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) return;
+  e.preventDefault(); const a = U.bindWait; U.bindWait = null;
+  if (e.key === 'Escape') U.bindMsg = 'Cancelled. ' + E.BIND_LABEL[a] + ' stays ' + bkey(a) + '.';
+  else { const r = E.bindSet(G, a, e.key); U.bindMsg = r.msg; if (r.ok) save(); }
+  renderOverlay(); bindFocus(a); announce(U.bindMsg);
+}
+/** Put focus back on the Change button for an action after the panel redraws. @param {string} a */
+function bindFocus(a) { const t = /** @type {HTMLElement | null} */ ($('#overlay [data-act="bind-start"][data-a="' + String(a).replace(/"/g, '') + '"]')); if (t) t.focus(); }
 function onKeyUp(e) { btKeyUp(e); if (U.eatSpaceUp && e.key === ' ') { U.eatSpaceUp = false; e.preventDefault(); } }
 
 // ---------- boot ----------
@@ -4765,7 +4940,7 @@ function boot() {
   render(); bind();
   frame();
   setInterval(frame, 250);
-  if (typeof window !== 'undefined' && window.__CO_TEST) window.__co = { get IRI() { return IRI; }, get VOICE() { return iriV; }, iriEv, iriShow, get G() { return G; }, set G(v) { G = v; }, U, E, S, PZ, C, Snd, Mus, render, frame, act, go, save, watch, boot, beginPuzzle, winPuzzle, LS, lessonRender, lessonCtx, celebrateAch, BT, btDraw, pzFx, nextFac, attEven, hallHtml, btOpen, btStart, btRiteMenu, riteStart, riteBack, chronicleHtml, battleWeaveHtml, btAdvance, btPick, btBurst, btPause, btFinish, btKey, btKeyUp, btClose, lessonHtml, picHtml, toast, celeTick, closeMoment, celeQ, celeReset() { celeAt = 0; } };
+  if (typeof window !== 'undefined' && window.__CO_TEST) window.__co = { get IRI() { return IRI; }, get VOICE() { return iriV; }, iriEv, iriShow, get G() { return G; }, set G(v) { G = v; }, U, E, S, PZ, C, Snd, Mus, render, frame, act, go, save, watch, boot, beginPuzzle, winPuzzle, LS, lessonRender, lessonCtx, celebrateAch, BT, RP, btDraw, pzFx, nextFac, attEven, hallHtml, btOpen, btStart, btRiteMenu, riteStart, riteBack, chronicleHtml, battleWeaveHtml, btAdvance, btPick, btBurst, btPause, btFinish, btLb, btLbAdvance, btLbEnd, btLbPause, btKillerText, btKey, btKeyUp, btClose, lessonHtml, picHtml, toast, celeTick, closeMoment, celeQ, celeReset() { celeAt = 0; } };
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
